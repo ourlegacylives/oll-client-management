@@ -8,3 +8,6 @@ A first-version shared web application. Node.js 20+ and PostgreSQL (e.g. Neon) r
 5. Sign in as admin, create staff accounts, add clients/orders/media. Remove ADMIN_PASSWORD from environment after bootstrap. Existing admin password is not overwritten on restart.
 
 Admin sees contact/financial details; staff sees client names, orders and media progress. Staff can update media status. NAS path is informational only. No automatic digitizer integration yet. Progress measures digitized items, not total workflow completion. Audit records recent changes. Back up database regularly. Use fictional data until security and multi-user behavior are tested. No account reset/deactivation UI, client editing, payment ledger, or live refresh in this MVP. Refresh page for changes by other stations. Avoid putting sensitive client information in media notes (visible to staff). Dependencies and live database integration have not been tested in this environment.
+
+## Client status
+Client status is independent of orders. Existing and new clients default to Current; administrators can mark Finished or Current on the client profile. Existing orders and payments are unchanged.

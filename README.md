@@ -11,3 +11,6 @@ Admin sees contact/financial details; staff sees client names, orders and media 
 
 ## Client status
 Client status is independent of orders. Existing and new clients default to Current; administrators can mark Finished or Current on the client profile. Existing orders and payments are unchanged.
+
+## Digitizing integration
+Administrators can map each client to an existing NAS folder by entering its single folder name in the client profile. Names are unique case-insensitively. The authenticated digitizing API exposes only client ID, name, status and folder mapping and allocates a unique global file sequence. No NAS access or R2 credentials are needed on Render. File transfers are not enabled.

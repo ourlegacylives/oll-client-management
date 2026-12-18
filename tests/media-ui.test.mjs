@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import * as billing from '../public/billing.js';
 
 // Test the actual frontend functions using fake DOM controls. No live database.
-const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').split("$('#logout').onclick=")[0];
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').split("$('#logout').onclick=")[0].replace(/^import .*?;\n/,'');
 function setup(){
   const els=new Map();
   const get=id=>{if(!els.has(id))els.set(id,{value:'',textContent:''});return els.get(id)};
-  const form=get('#form');form.elements={namedItem:n=>get('input-'+n)};
-  const context=vm.createContext({document:{querySelector:get,querySelectorAll:()=>[]},console});
+  const form=get('#form');form.elements={namedItem:n=>get('input-'+n)};form.querySelector=get;form.querySelectorAll=()=>[];
+  const context=vm.createContext({...billing,document:{querySelector:get,querySelectorAll:()=>[]},console});
   vm.runInContext(source,context);
   vm.runInContext(`user={role:'admin'};data={finished:[]};`,context);
   return {context,get,run:code=>vm.runInContext(code,context)};
@@ -47,4 +48,45 @@ test('failed tape with no duration or rate does not affect price or missing-rate
   const {run}=setup();
   const estimate=run(`estimate([{kind:'VHS',status:'Digitized',minutes:90,rate_first:20,rate_extra:10},{kind:'Hi8',status:'Unable to digitize',minutes:null,rate_first:null}])`);
   assert.deepEqual(JSON.parse(JSON.stringify(estimate)),{total:30,missing:0});
+});
+
+test('tape summary identifies missing lengths and computes each grace period separately',()=>{
+  const {run}=setup();
+  const html=run(`tapeLengthPanel({id:1,delivered:false},[
+    {id:1,kind:'VHS',status:'Digitized',duration_seconds:4259},
+    {id:2,kind:'Hi8',status:'Digitized',duration_seconds:4260},
+    {id:3,kind:'VHS-C',status:'Digitized'},
+    {id:4,kind:'MiniDV',status:'Unable to digitize'}
+  ])`);
+  assert.match(html,/2 of 3 lengths recorded/);
+  assert.match(html,/1 needed/);
+  assert.match(html,/>3<\/b> billable hours/);
+  assert.match(html,/Enter tape lengths/);
+});
+test('tape lengths dialog sends only changed quantities, with original duration for conflict detection',async()=>{
+  const {run,context}=setup();
+  run(`data={orders:[{id:1,delivered:false}],media:[
+    {id:10,order_id:1,kind:'VHS',status:'Digitized',duration_seconds:4259},
+    {id:11,order_id:1,kind:'Hi8',status:'Ready'},
+    {id:12,order_id:1,kind:'MiniDV',status:'Unable to digitize'}]};
+    edit=(title,html,save)=>globalThis.dialog={title,html,save};
+    api=(path,body)=>globalThis.request={path,body};openTapeLengths(1)`);
+  assert.match(context.dialog.html,/Tape #10/);
+  assert.match(context.dialog.html,/Tape #11/);
+  assert(!context.dialog.html.includes('Tape #12'));
+  assert.match(context.dialog.html,/1:10:59/);
+  assert.match(context.dialog.html,/Read length from video file/);
+  assert.match(context.dialog.html,/type="file"[^>]+data-video-file/);
+  await context.dialog.save({tape_10_0:'1',tape_10_1:'10',tape_10_2:'59',tape_11_0:'1',tape_11_1:'11',tape_11_2:'0'});
+  assert.deepEqual(JSON.parse(JSON.stringify(context.request)),{
+    path:'orders/1/tape-lengths',body:{changes:[{id:11,seconds:4260,expected_seconds:null}]}
+  });
+});
+test('logging successful tapes opens lengths entry, but failure-only logging does not',()=>{
+  const {run,context}=setup();
+  run(`edit=(title,html,save,afterSave)=>globalThis.dialog={title,html,save,afterSave};openTapeLengths=id=>globalThis.opened=id;logItems({dataset:{bulk:'10',kind:'VHS',count:'0',unable:'0'}})`);
+  context.dialog.afterSave({count:'0',unable_count:'1'});
+  assert.equal(context.opened,undefined);
+  context.dialog.afterSave({count:'1',unable_count:'0'});
+  assert.equal(context.opened,'10');
 });

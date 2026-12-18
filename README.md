@@ -35,3 +35,39 @@ To update an existing deployment, replace the project files (including the new
 `media-progress.mjs`) and deploy with the same database and environment
 variables. No new database, data reset, or manual migration is required.
 Existing Issue records are not automatically relabeled; edit an individual item if you need to mark it unable to digitize. Run `npm test` to check the quantity planning and frontend logging logic.
+
+## Tape lengths and pricing
+
+When logging successful tapes, the portal opens **Tape lengths**. Enter the
+individual finished recording length in hours, minutes and seconds, or select
+**Read length from video file(s)** and choose the final video on this computer
+or mapped NAS. If a single tape was digitized into multiple parts, choose
+all of its final video files together; their metadata durations are summed.
+The browser reads supported video metadata locally and saves only the length
+(whole seconds, rounded down). Video contents and filenames are not uploaded.
+If the browser cannot read the metadata, enter the duration manually.
+
+Each tape is billed independently using its saved first-hour and additional-hour
+rates. A first hour is charged for every successful non-empty tape. The next
+hour starts at 11 full minutes past each hour; with the default $20/$10 rates:
+
+| Actual recording length | Billable hours | Price |
+|---|---:|---:|
+| 0:45:00 | 1 | $20 |
+| 1:10:00 | 1 | $20 |
+| 1:10:59 | 1 | $20 |
+| 1:11:00 | 2 | $30 |
+| 2:10:59 | 2 | $30 |
+| 2:11:00 | 3 | $40 |
+
+Calculated price is unavailable until all successful media have the necessary
+rates and all successful tapes have lengths. Unable-to-digitize tapes never
+need a length for billing. Saving lengths updates the calculated estimate;
+the administrator chooses **Use calculated price** to update the saved order
+total. Existing paid amounts, completed orders, and manual prices are unchanged.
+
+The server automatically adds a nullable `duration_seconds` column on startup.
+Older recordings with only whole-minute values remain readable; review their
+actual video durations if accuracy near a billing boundary matters. No new
+Neon database or manual migration is needed. Run `npm test` for the calculation
+and logging checks.

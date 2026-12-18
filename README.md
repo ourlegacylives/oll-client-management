@@ -71,3 +71,33 @@ Older recordings with only whole-minute values remain readable; review their
 actual video durations if accuracy near a billing boundary matters. No new
 Neon database or manual migration is needed. Run `npm test` for the calculation
 and logging checks.
+
+## Automatic tape-file logging (recommended)
+
+Open a client order and choose **Select tape files** in the Tape files section.
+Select all the finished video files for that order (one final video per
+physical tape). The portal reads the filename and video duration locally,
+then automatically logs the tape as digitized with its measured whole-second
+length. There is no need to enter a starting count or type the length manually.
+The digitizing suite's filenames are recognized (e.g. Client_VHS_123.mp4);
+unknown formats use Tape (unspecified) and can be corrected in Individual item
+corrections. The optional file logging settings can specify a format.
+If a physical tape has multiple video parts, use the manual length tool to
+measure those parts together rather than importing each part as a separate tape.
+
+The videos themselves are not uploaded or stored in Neon. Only filename,
+file size, format and duration are submitted. Unsupported/unreadable videos
+are reported without creating a successful tape record. The same filename
+within the same order cannot be imported twice (case-insensitive); a changed
+file with the same name is reported for review. A renamed video cannot be
+identified as the same content by filename alone, so only select final files.
+Compatible existing unnamed tape records are filled rather than duplicated.
+Ambiguous older entries are flagged for review; use the format option or
+an administrator's explicit Add as new tapes option only when appropriate.
+Manual logging is still available for failed digitizations and exceptions.
+
+The 1:10:59 / 1:11:00 pricing cutoff remains unchanged. Applying calculated
+charges is still an administrator action. A startup migration adds the
+filename identity and size columns plus a unique per-order filename index.
+The existing Neon database, prior records, manual prices and payments are
+retained. No new database or video-storage credentials are needed.

@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import * as billing from '../public/billing.js';
+import * as tapeFiles from '../public/tape-files.js';
 
 // Test the actual frontend functions using fake DOM controls. No live database.
-const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').split("$('#logout').onclick=")[0].replace(/^import .*?;\n/,'');
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8').split("$('#logout').onclick=")[0].replace(/^import .*?;\n/gm,'');
 function setup(){
   const els=new Map();
   const get=id=>{if(!els.has(id))els.set(id,{value:'',textContent:''});return els.get(id)};
   const form=get('#form');form.elements={namedItem:n=>get('input-'+n)};form.querySelector=get;form.querySelectorAll=()=>[];
-  const context=vm.createContext({...billing,document:{querySelector:get,querySelectorAll:()=>[]},console});
+  const context=vm.createContext({...billing,...tapeFiles,document:{querySelector:get,querySelectorAll:()=>[]},console});
   vm.runInContext(source,context);
   vm.runInContext(`user={role:'admin'};data={finished:[]};`,context);
   return {context,get,run:code=>vm.runInContext(code,context)};
@@ -89,4 +90,30 @@ test('logging successful tapes opens lengths entry, but failure-only logging doe
   assert.equal(context.opened,undefined);
   context.dialog.afterSave({count:'1',unable_count:'0'});
   assert.equal(context.opened,'10');
+});
+
+test('file-first panel allows importing without first logging tape counts',()=>{
+  const {run}=setup();
+  const html=run(`tapeLengthPanel({id:1,delivered:false},[])`);
+  assert.match(html,/Select tape files/);
+  assert.match(html,/data-tape-input="1"[^>]*multiple/);
+  assert.match(html,/No video is uploaded/);
+  assert(!run(`tapeLengthPanel({id:1,delivered:true},[])`).includes('Select tape files'));
+});
+test('batch import automatically sends only measured metadata and displays outcomes',async()=>{
+  const {run,context,get}=setup();
+  get('#modal').showModal=()=>{};
+  get('#modal').close=()=>{};
+  run(`data={orders:[{id:1,client_id:2,delivered:false}],media:[]};
+    measureVideoFile=async f=>{if(f.bad)throw Error('Unreadable');return f.duration};
+    api=async (path,body)=>{globalThis.request={path,body};return {results:body.files.map(f=>({...f,status:'logged',kind:inferTapeKind(f.name),message:'New tape logged.'}))}};
+    refresh=async()=>{};
+    globalThis.finished=importTapeFiles(1,[{name:'Family_VHS_1.mp4',size:1000,duration:4259.9,secret:'video bytes'},{name:'Family_Hi8_2.mp4',size:4000,duration:4260.4},{name:'broken.mp4',size:20,bad:true}]);`);
+  await context.finished;
+  assert.deepEqual(JSON.parse(JSON.stringify(context.request)),{path:'orders/1/tape-files',body:{files:[{name:'Family_VHS_1.mp4',size:1000,seconds:4259},{name:'Family_Hi8_2.mp4',size:4000,seconds:4260}],newOnly:false}});
+  assert.match(get('#import-progress-text').textContent,/2 logged · 0 already logged · 1 need attention/);
+  assert.match(get('#import-results').innerHTML,/Family_VHS_1.mp4/);
+  assert.match(get('#import-results').innerHTML,/1:10:59/);
+  assert.match(get('#import-results').innerHTML,/1:11:00/);
+  assert.match(get('#import-results').innerHTML,/Unreadable/);
 });

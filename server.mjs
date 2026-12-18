@@ -1,3 +1,5 @@
+import {planTapeFile} from './tape-import.mjs';
+import {validFileMetadata} from './public/tape-files.js';
 import {TAPE_KINDS,BILLABLE_STATUSES,validTapeSeconds,tapeSeconds,estimateMedia} from './public/billing.js';
 import {mediaKinds,statuses,validQuantity,planProgress,countOutcomes,unableStatus} from './media-progress.mjs';
 import express from 'express'; import pg from 'pg'; import bcrypt from 'bcryptjs'; import session from 'express-session'; import connect from 'connect-pg-simple'; import crypto from 'node:crypto';
@@ -12,6 +14,7 @@ await db.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS forever_email text 
 await db.query(`BEGIN; CREATE TABLE IF NOT EXISTS payments(id bigserial primary key,order_id int NOT NULL REFERENCES orders(id),amount numeric(12,2) NOT NULL CHECK(amount>0),paid_on date,method text NOT NULL,reference text NOT NULL DEFAULT '',created timestamptz DEFAULT now(),voided boolean NOT NULL DEFAULT false); ALTER TABLE orders ADD COLUMN IF NOT EXISTS ledger_initialized boolean NOT NULL DEFAULT false; INSERT INTO payments(order_id,amount,method) SELECT id,paid,'Legacy balance' FROM orders WHERE NOT ledger_initialized AND paid>0; UPDATE orders SET ledger_initialized=true WHERE NOT ledger_initialized; COMMIT;`);
 await db.query(`ALTER TABLE media ADD COLUMN IF NOT EXISTS unplanned boolean NOT NULL DEFAULT false; CREATE TABLE IF NOT EXISTS finished_formats(order_id int REFERENCES orders(id) ON DELETE CASCADE, kind text, PRIMARY KEY(order_id,kind));`);
 await db.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS nas_folder text; CREATE UNIQUE INDEX IF NOT EXISTS clients_nas_folder_unique ON clients(lower(nas_folder)) WHERE nas_folder IS NOT NULL; CREATE SEQUENCE IF NOT EXISTS digitizing_file_seq;`);
+await db.query(`ALTER TABLE media ADD COLUMN IF NOT EXISTS source_key text; ALTER TABLE media ADD COLUMN IF NOT EXISTS source_size bigint; CREATE UNIQUE INDEX IF NOT EXISTS media_order_source_key_unique ON media(order_id,source_key) WHERE source_key IS NOT NULL;`);
 const money=v=>v!==''&&v!=null&&/^\d{1,10}(\.\d{1,2})?$/.test(String(v))&&Number(v)>=0;
 if(ADMIN_EMAIL&&ADMIN_PASSWORD&&ADMIN_PASSWORD.length>=12) await db.query('INSERT INTO staff(email,password,role) VALUES($1,$2,\'admin\') ON CONFLICT(email) DO NOTHING',[ADMIN_EMAIL.toLowerCase(),await bcrypt.hash(ADMIN_PASSWORD,12)]);
 const app=express(); app.disable('x-powered-by'); if(process.env.HTTPS==='1') app.set('trust proxy',1); app.use(express.json({limit:'100kb'})); app.use(session({store:new (connect(session))({pool:db,createTableIfMissing:true}),secret:SESSION_SECRET,resave:false,saveUninitialized:false,cookie:{httpOnly:true,sameSite:'strict',secure:process.env.HTTPS==='1',maxAge:8*3600000}}));
@@ -23,7 +26,7 @@ app.get('/api/me',(q,r)=>r.json(q.session.user));app.post('/api/logout',(q,r)=>q
 app.get('/api/digitizing/clients',wrap(async(q,r)=>{r.json((await db.query('SELECT id,name,client_status,nas_folder FROM clients ORDER BY name,id')).rows)}));
 app.post('/api/digitizing/name',wrap(async(q,r)=>{const id=Number(q.body.id),kind=q.body.kind;if(!Number.isSafeInteger(id)||id<1||!['VHS','VHS-C','Hi8','Video8','MiniDV','Tape','DVD','CD','Tape','Disc'].includes(kind))return r.sendStatus(400);const {rows:[c]}=await db.query("SELECT id,name,nas_folder,nextval('digitizing_file_seq') AS seq FROM clients WHERE id=$1",[id]);if(!c)return r.sendStatus(404);r.json(c)}));
 app.post('/api/clients/:id/nas-folder',admin,wrap(async(q,r)=>{const folder=String(q.body.nas_folder||'').trim();if(folder&&(!/^[\p{L}\p{N} _.,()-]{1,120}$/u.test(folder)||folder.endsWith('.')||/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(folder)||folder==='.'||folder==='..'))return r.status(400).json({error:'Enter a single valid folder name, not a path'});try{const result=await db.query('UPDATE clients SET nas_folder=$1 WHERE id=$2',[folder||null,q.params.id]);if(!result.rowCount)return r.sendStatus(404)}catch(e){if(e.code==='23505')return r.status(409).json({error:'Folder already assigned to another client'});throw e}await log(q,'Updated NAS folder for client '+q.params.id);r.json({ok:true})}));
-app.get('/api/data',wrap(async(q,r)=>{const is=q.session.user.role==='admin';const clients=(await db.query(is?'SELECT * FROM clients ORDER BY name':'SELECT id,name,client_status FROM clients ORDER BY name')).rows;const orders=(await db.query(is?'SELECT * FROM orders ORDER BY id DESC':'SELECT id,client_id,received,due,delivered,board_stage FROM orders ORDER BY id DESC')).rows;const media=(await db.query(is?'SELECT * FROM media ORDER BY id':'SELECT id,order_id,kind,label,status,notes,minutes,duration_seconds,unplanned FROM media ORDER BY id')).rows;const finished=(await db.query("SELECT * FROM finished_formats")).rows;r.json({clients,orders,media,finished})}));
+app.get('/api/data',wrap(async(q,r)=>{const is=q.session.user.role==='admin';const clients=(await db.query(is?'SELECT * FROM clients ORDER BY name':'SELECT id,name,client_status FROM clients ORDER BY name')).rows;const orders=(await db.query(is?'SELECT * FROM orders ORDER BY id DESC':'SELECT id,client_id,received,due,delivered,board_stage FROM orders ORDER BY id DESC')).rows;const media=(await db.query(is?'SELECT * FROM media ORDER BY id':'SELECT id,order_id,kind,label,status,notes,minutes,duration_seconds,unplanned,source_key,source_size FROM media ORDER BY id')).rows;const finished=(await db.query("SELECT * FROM finished_formats")).rows;r.json({clients,orders,media,finished})}));
 app.get('/api/rates',admin,wrap(async(q,r)=>r.json((await db.query('SELECT * FROM rates WHERE id=1')).rows[0])));
 app.post('/api/rates',admin,wrap(async(q,r)=>{const keys=['photo','tape_first','tape_extra','disc','slide'];const vals=keys.map(k=>q.body[k]===''||q.body[k]==null?null:Number(q.body[k]));if(vals.some(v=>v!==null&&(!Number.isFinite(v)||v<0||v>999999)))return r.sendStatus(400);await db.query('UPDATE rates SET photo=$1,tape_first=$2,tape_extra=$3,disc=$4,slide=$5 WHERE id=1',vals);await log(q,'Updated rates');r.json({ok:true})}));
 app.post('/api/orders/:id/price',admin,wrap(async(q,r)=>{
@@ -39,6 +42,39 @@ app.post('/api/orders/:id/price',admin,wrap(async(q,r)=>{
     await tx.query('UPDATE orders SET total=$1 WHERE id=$2',[v.total.toFixed(2),o.id]);
     await tx.query('INSERT INTO audit(staff_id,action) VALUES($1,$2)',[q.session.user.id,'Calculated order price '+o.id+' (10-minute tape grace)']);
     await tx.query('COMMIT');r.json({ok:true,total:v.total});
+  }catch(e){await tx.query('ROLLBACK');throw e}finally{tx.release()}
+}));
+app.post('/api/orders/:id/tape-files',wrap(async(q,r)=>{
+  const id=Number(q.params.id),files=q.body.files,newOnly=q.body.newOnly===true;
+  if(!Number.isSafeInteger(id)||id<1||!Array.isArray(files)||!files.length||files.length>100||files.some(f=>!validFileMetadata(f)))
+    return r.status(400).json({error:'Choose valid video files with readable durations (up to 100 per request).'});
+  if(newOnly&&q.session.user.role!=='admin')return r.sendStatus(403);
+  const tx=await db.connect();
+  try {
+    await tx.query('BEGIN');
+    const {rows:[o]}=await tx.query('SELECT id,delivered FROM orders WHERE id=$1 FOR UPDATE',[id]);
+    if(!o||o.delivered){await tx.query('ROLLBACK');return r.status(409).json({error:'Order unavailable or completed.'})}
+    const {rows:ms}=await tx.query('SELECT * FROM media WHERE order_id=$1 ORDER BY id FOR UPDATE',[id]);
+    const {rows:[rates]}=await tx.query('SELECT tape_first,tape_extra FROM rates WHERE id=1');
+    const results=[];
+    for(const file of files){
+      const {action,...outcome}=planTapeFile(ms,file,{newOnly});results.push(outcome);
+      if(!action)continue;
+      const a=action,minutes=Math.max(1,Math.floor(a.duration_seconds/60));
+      let saved;
+      if(a.mediaId!=null){
+        const {rows:[row]}=await tx.query(`UPDATE media SET kind=$1,label=$2,status=$3,duration_seconds=$4,minutes=$5,source_key=$6,source_size=$7,rate_first=coalesce(rate_first,$10),rate_extra=coalesce(rate_extra,$11)
+          WHERE id=$8 AND order_id=$9 RETURNING *`,[a.kind,a.label,a.status,a.duration_seconds,minutes,a.source_key,a.source_size,a.mediaId,id,rates?.tape_first??null,rates?.tape_extra??null]);
+        saved=row;const index=ms.findIndex(m=>m.id===a.mediaId);ms[index]=row;
+      }else{
+        const {rows:[row]}=await tx.query(`INSERT INTO media(order_id,kind,label,status,duration_seconds,minutes,source_key,source_size,rate_first,rate_extra,unplanned)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true) RETURNING *`,[id,a.kind,a.label,a.status,a.duration_seconds,minutes,a.source_key,a.source_size,rates?.tape_first??null,rates?.tape_extra??null]);
+        saved=row;ms.push(row);
+      }
+      outcome.media_id=saved.id;
+      await tx.query('INSERT INTO audit(staff_id,action) VALUES($1,$2)',[q.session.user.id,`Order ${id}: imported tape #${saved.id} (${a.kind}) — ${a.duration_seconds} seconds — ${a.label}`]);
+    }
+    await tx.query('COMMIT');r.json({results});
   }catch(e){await tx.query('ROLLBACK');throw e}finally{tx.release()}
 }));
 app.post('/api/orders/:id/tape-lengths',wrap(async(q,r)=>{
@@ -89,7 +125,7 @@ app.post('/api/orders/:id/progress',wrap(async(q,r)=>{
     const {rows:[o]}=await tx.query('SELECT id,delivered FROM orders WHERE id=$1 FOR UPDATE',[id]);
     if(!o||o.delivered){await tx.query('ROLLBACK');return r.status(409).json({error:'Order unavailable or completed'})}
     // Exact format matching preserves any existing generic Tape or CD/DVD rows.
-    const {rows:ms}=await tx.query('SELECT id,status FROM media WHERE order_id=$1 AND kind=$2 ORDER BY id FOR UPDATE',[id,kind]);
+    const {rows:ms}=await tx.query('SELECT id,status,source_key FROM media WHERE order_id=$1 AND kind=$2 ORDER BY id FOR UPDATE',[id,kind]);
     const before=countOutcomes(ms);
     let plan;
     try {
@@ -131,11 +167,16 @@ app.post('/api/media/:id',wrap(async(q,r)=>{
   const tx=await db.connect();
   try{
     await tx.query('BEGIN');
-    const {rows:[media]}=await tx.query('SELECT order_id FROM media WHERE id=$1',[id]);
-    if(!media){await tx.query('ROLLBACK');return r.sendStatus(404)}
-    const {rows:[o]}=await tx.query('SELECT delivered FROM orders WHERE id=$1 FOR UPDATE',[media.order_id]);
+    const {rows:[ref]}=await tx.query('SELECT order_id FROM media WHERE id=$1',[id]);
+    if(!ref){await tx.query('ROLLBACK');return r.sendStatus(404)}
+    const {rows:[o]}=await tx.query('SELECT delivered FROM orders WHERE id=$1 FOR UPDATE',[ref.order_id]);
     if(!o||o.delivered){await tx.query('ROLLBACK');return r.status(409).json({error:'Order unavailable or completed.'})}
-    const v=await tx.query('UPDATE media SET status=$1,notes=$2,minutes=CASE WHEN $4 THEN $5::integer ELSE minutes END,duration_seconds=CASE WHEN $4 THEN $5::integer*60 ELSE duration_seconds END WHERE id=$3',[q.body.status,q.body.notes||'',id,hasMinutes,m]);
+    const {rows:[media]}=await tx.query('SELECT kind,label FROM media WHERE id=$1 AND order_id=$2 FOR UPDATE',[id,ref.order_id]);
+    if(!media){await tx.query('ROLLBACK');return r.sendStatus(404)}
+    const kind=q.body.kind;
+    if(kind!==undefined&&(!TAPE_KINDS.includes(media.kind)||!TAPE_KINDS.includes(kind))){await tx.query('ROLLBACK');return r.status(400).json({error:'Choose a valid tape format.'})}
+    const label=kind&&[media.kind,media.kind+' (logged)'].includes(media.label)?kind+' (logged)':media.label;
+    const v=await tx.query('UPDATE media SET status=$1,notes=$2,minutes=CASE WHEN $4 THEN $5::integer ELSE minutes END,duration_seconds=CASE WHEN $4 THEN $5::integer*60 ELSE duration_seconds END,kind=coalesce($6,kind),label=$7 WHERE id=$3',[q.body.status,q.body.notes||'',id,hasMinutes,m,kind??null,label]);
     if(!v.rowCount){await tx.query('ROLLBACK');return r.sendStatus(404)}
     await tx.query('INSERT INTO audit(staff_id,action) VALUES($1,$2)',[q.session.user.id,'Updated media '+id+' '+q.body.status]);
     await tx.query('COMMIT');r.json({ok:true});

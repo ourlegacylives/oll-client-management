@@ -32,4 +32,13 @@ body{font-size:18px;line-height:1.55}small,label,#identity{font-size:16px;color:
 .tape-length-card [data-measure]{width:100%;margin:4px 0 8px}.tape-length-card [data-video-file]{display:none}
 .tape-length-card [data-tape-preview]{color:#f9c66b;font-variant-numeric:tabular-nums}
 @media(max-width:650px){.tape-length-panel [data-lengths]{width:100%}.duration-fields label{font-size:15px}}
+/* File-first tape logging */
+.tape-import-button{min-height:58px;font-weight:700}
+.tape-import-options{margin:10px 0 12px;color:#d1d9e6}.tape-import-options summary,.logged-tapes summary{cursor:pointer;padding:8px 0}
+.tape-import-options label{font-size:16px}.import-checkbox{display:flex;align-items:center;gap:10px}.import-checkbox input{flex:0 0 auto}
+.logged-tapes{margin:12px 0}.logged-tape-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:12px 0;border-top:1px solid #43536e}
+.logged-tape-row b,.import-result b{overflow-wrap:anywhere}.logged-tape-row small{display:block;color:#d1d9e6}.logged-tape-row span{font-variant-numeric:tabular-nums;white-space:nowrap}
+.import-results{max-height:52vh;overflow:auto;margin:14px 0}.import-result{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;border-bottom:1px solid #43536e;padding:12px 0}.import-result small{display:block;font-size:14px}
+.import-status{font-size:14px;font-weight:650;align-self:start;border-radius:8px;padding:5px 8px;white-space:nowrap}.import-ok{background:#203d35;color:#b1e5bd}.import-duplicate{background:#26334a;color:#d1d9e6}.import-review{background:#423820;color:#f9c66b}
+@media(max-width:650px){.tape-import-button{width:100%}.import-result{grid-template-columns:1fr}.import-status{justify-self:start}}
 </style><header><img src="/logo.png" alt="Our Legacy Lives logo"><div><b>Our Legacy Lives</b><small>Client Management</small></div><nav id="nav" hidden><button data-page="clients">Clients</button><button data-page="orders">Orders</button><button data-page="finances" id="financeNav">Finances</button><button data-page="settings" id="settingsNav">Settings</button></nav><span class="spacer"></span><span id="identity"></span><button id="logout" hidden>Sign out</button></header><main id="app"></main><dialog id="modal"><form id="form"></form></dialog><script type="module" src="/app.js"></script></html>
